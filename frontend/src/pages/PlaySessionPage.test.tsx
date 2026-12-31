@@ -2,6 +2,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
+import { useAuthStore } from "@/auth/authStore";
 import { motivationFor } from "@/features/gameplay/motivation";
 import { usePlayerSessionStore } from "@/features/gameplay/playerSessionStore";
 import { sessionTopic } from "@/realtime/SessionSubscriptions";
@@ -475,7 +476,7 @@ describe("PlaySessionPage", () => {
     await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
   });
 
-  it("returns to the join form when the server no longer recognizes the participant", async () => {
+  it("offers recovery, not the join form, when the server refuses the credential", async () => {
     usePlayerSessionStore.getState().record(PIN, {
       sessionId: "stale-session",
       participantId: "stale-participant",
@@ -493,11 +494,203 @@ describe("PlaySessionPage", () => {
 
     renderApp(`/play/${PIN}`);
 
-    expect(await screen.findByLabelText(/your name/i)).toBeInTheDocument();
-    // The rejected credential is forgotten, not retried — the PIN no
-    // longer points at anything to resume.
-    expect(usePlayerSessionStore.getState().sessionIdByPin[PIN]).toBeUndefined();
-    expect(usePlayerSessionStore.getState().bySessionId["stale-session"]).toBeUndefined();
+    // The old behaviour dropped the player here onto the join form, where
+    // typing their own name produced "that name is already taken" — the
+    // dead end reported from the live event.
+    expect(await screen.findByText(/couldn't restore Aman's game/i)).toBeInTheDocument();
+    expect(screen.queryByLabelText(/your name/i)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /enter recovery code/i })).toBeInTheDocument();
+
+    // And the credential is kept until the player chooses to give it up.
+    expect(usePlayerSessionStore.getState().sessionIdByPin[PIN]).toBe("stale-session");
+  });
+
+  it("keeps the credential and retries when resume fails temporarily", async () => {
+    const question = currentQuestionResponse();
+    const session = sessionSummary({
+      sessionId: question.sessionId,
+      state: "IN_PROGRESS",
+      currentQuestionId: question.questionId,
+      currentPhase: "QUESTION_OPEN"
+    });
+    usePlayerSessionStore.getState().record(PIN, {
+      sessionId: session.sessionId!,
+      participantId: "participant-1",
+      resumeToken: "guest-token-1",
+      displayName: "Aman",
+      preferredLanguage: "en"
+    });
+    serveGameplay(session, question);
+    let attempts = 0;
+    server.use(
+      http.post(`/api/v1/sessions/${PIN}/participants/resume`, () => {
+        attempts += 1;
+        // A whole venue behind one address reconnecting at once.
+        return attempts === 1
+          ? HttpResponse.json(apiError("rate.limit.exceeded", "Slow down"), { status: 429 })
+          : HttpResponse.json(
+              sessionSnapshotResponse({
+                sessionId: session.sessionId,
+                participantId: "participant-1",
+                participantScore: 8420,
+                displayName: "Aman",
+                preferredLanguage: "en"
+              })
+            );
+      })
+    );
+
+    renderApp(`/play/${PIN}`);
+
+    // A passing failure must never cost a live participation: the
+    // credential survives, nothing suggests joining again, and the retry
+    // lands the player back in their own game.
+    expect(await screen.findByText(question.localizations![0].prompt!, {}, { timeout: 5000 })).toBeInTheDocument();
+    expect(usePlayerSessionStore.getState().sessionIdByPin[PIN]).toBe(session.sessionId);
+    expect(screen.queryByLabelText(/your name/i)).not.toBeInTheDocument();
+    expect(attempts).toBeGreaterThan(1);
+  });
+
+  /**
+   * A signed-in player's record holds no resume token: their login is the
+   * credential. Answers resume the way the server does — by bearer token.
+   */
+  function serveSignedInPlayer() {
+    const question = currentQuestionResponse();
+    const session = sessionSummary({
+      sessionId: question.sessionId,
+      state: "IN_PROGRESS",
+      currentQuestionId: question.questionId,
+      currentPhase: "QUESTION_OPEN"
+    });
+    usePlayerSessionStore.getState().record(PIN, {
+      sessionId: session.sessionId!,
+      participantId: "participant-1",
+      displayName: "Aman",
+      preferredLanguage: "en"
+    });
+    serveGameplay(session, question);
+    const resumes: (string | null)[] = [];
+    server.use(
+      http.post(`/api/v1/sessions/${PIN}/participants/resume`, ({ request }) => {
+        const authorization = request.headers.get("Authorization");
+        resumes.push(authorization);
+        return authorization === "Bearer fresh-token"
+          ? HttpResponse.json(
+              sessionSnapshotResponse({
+                sessionId: session.sessionId,
+                participantId: "participant-1",
+                participantScore: 8420,
+                displayName: "Aman",
+                preferredLanguage: "en"
+              })
+            )
+          : HttpResponse.json(apiError("auth.unauthorized", "Authentication is required"), {
+              status: 401
+            });
+      })
+    );
+    return { session, question, resumes };
+  }
+
+  it("asks a signed-in player whose login expired to sign in, then returns them to their game", async () => {
+    const { session, question } = serveSignedInPlayer();
+    useAuthStore.getState().signIn("expired-token");
+    server.use(
+      http.post("/api/v1/auth/login", () => HttpResponse.json({ token: "fresh-token" }))
+    );
+    const user = userEvent.setup();
+
+    renderApp(`/play/${PIN}`);
+
+    // Retrying can never succeed without a login, so the screen must say
+    // what will — not "still reconnecting", and not a recovery code, which
+    // the server refuses to issue for a signed-in player.
+    await user.click(await screen.findByRole("link", { name: /^sign in$/i }));
+    expect(currentPath()).toBe("/login");
+    expect(usePlayerSessionStore.getState().sessionIdByPin[PIN]).toBe(session.sessionId);
+
+    await user.type(screen.getByLabelText(/email/i), "aman@example.com");
+    await user.type(screen.getByLabelText(/password/i), "correct-horse-battery");
+    await user.click(screen.getByRole("button", { name: /sign in/i }));
+
+    await waitFor(() => expect(currentPath()).toBe(`/play/${PIN}`));
+    expect(await screen.findByText(/welcome back, aman/i)).toBeInTheDocument();
+    expect(await screen.findByText(question.localizations![0].prompt!)).toBeInTheDocument();
+  });
+
+  it("stops retrying while it waits for a login, and resumes when another tab signs in", async () => {
+    const { question, resumes } = serveSignedInPlayer();
+
+    renderApp(`/play/${PIN}`);
+
+    expect(await screen.findByText(/sign in to get back/i)).toBeInTheDocument();
+    expect(screen.queryByText(/still reconnecting/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /recovery code/i })).not.toBeInTheDocument();
+    const attempts = resumes.length;
+    // Longer than the first back-off step (two seconds).
+    await new Promise((resolve) => setTimeout(resolve, 2_300));
+    expect(resumes).toHaveLength(attempts);
+
+    act(() => useAuthStore.getState().signIn("fresh-token"));
+
+    expect(await screen.findByText(question.localizations![0].prompt!)).toBeInTheDocument();
+  });
+
+  it("never asks a guest to sign in", async () => {
+    const { session } = serveSignedInPlayer();
+    usePlayerSessionStore.getState().record(PIN, {
+      sessionId: session.sessionId!,
+      participantId: "participant-1",
+      resumeToken: "guest-token-1",
+      displayName: "Aman",
+      preferredLanguage: "en"
+    });
+
+    renderApp(`/play/${PIN}`);
+
+    // They have no account to sign in to; a 401 here is about the request.
+    expect(await screen.findByText(/still reconnecting/i)).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /^sign in$/i })).not.toBeInTheDocument();
+  });
+
+  it("welcomes a returning player back with the score they still have", async () => {
+    const question = currentQuestionResponse();
+    const session = sessionSummary({
+      sessionId: question.sessionId,
+      state: "IN_PROGRESS",
+      currentQuestionId: question.questionId,
+      currentPhase: "QUESTION_OPEN"
+    });
+    usePlayerSessionStore.getState().record(PIN, {
+      sessionId: session.sessionId!,
+      participantId: "participant-1",
+      resumeToken: "guest-token-1",
+      displayName: "Aman",
+      preferredLanguage: "en"
+    });
+    serveGameplay(session, question);
+    server.use(
+      http.post(`/api/v1/sessions/${PIN}/participants/resume`, () =>
+        HttpResponse.json(
+          sessionSnapshotResponse({
+            sessionId: session.sessionId,
+            participantId: "participant-1",
+            participantScore: 8420,
+            displayName: "Aman",
+            preferredLanguage: "en"
+          })
+        )
+      )
+    );
+
+    renderApp(`/play/${PIN}`);
+
+    // Someone who has stared at a dead phone for two questions does not
+    // trust that their score survived — and if nothing says so, rejoining
+    // "properly" is the natural next move.
+    expect(await screen.findByText(/welcome back, Aman/i)).toBeInTheDocument();
+    expect(screen.getByText(/8,420 points/i)).toBeInTheDocument();
   });
 
   it("resumes the same participant rather than offering the join form again", async () => {
@@ -559,8 +752,12 @@ describe("PlaySessionPage", () => {
     await userEvent.click(screen.getByRole("button", { name: /join/i }));
 
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("This name is already part of this quiz.");
-    expect(alert).toHaveTextContent(/ask the Quiz Master for help/i);
+    expect(alert).toHaveTextContent(/already in this quiz/i);
+    // Never "pick another name" as the headline: the likeliest reader is
+    // the owner of that name on a device that lost its credential, and
+    // joining again would strand their points with the other participant.
+    expect(alert).toHaveTextContent(/you would start from zero/i);
+    expect(screen.getByRole("button", { name: /enter recovery code/i })).toBeInTheDocument();
   });
 
   it("shows the participant a correct verdict, their answer, and the explanation at the reveal", async () => {
