@@ -81,6 +81,7 @@ Frontend service variables:
 | Variable | Required | Notes |
 | --- | --- | --- |
 | `PORT` | No | Railway injects this automatically; the image defaults to `8080` for local/container Compose use. |
+| `VITE_BASE_PATH` | No | Public path the frontend is served under, for example `/quiz`. Empty means the root. See [Serving Under a Path](#serving-under-a-path). |
 | `VITE_API_BASE_URL` | Depends | Use the backend public origin when backend and frontend are separate domains. Leave empty only for same-origin deployments. |
 | `VITE_WS_URL` | No | Optional override; prefer leaving it unset — the frontend derives `wss://<api-host>/ws/websocket` from `VITE_API_BASE_URL`. When set, any of `https://<backend>/ws`, `wss://<backend>/ws`, or `wss://<backend>/ws/websocket` is accepted: the client normalizes the scheme to `wss` and targets the SockJS raw-WebSocket transport (`/ws/websocket`). |
 
@@ -120,6 +121,26 @@ After adding domains in Railway, update:
 - Backend `CORS_ALLOWED_ORIGINS=https://quizchef.example.com`.
 - Frontend `VITE_API_BASE_URL=https://api.quizchef.example.com`.
 - Frontend `VITE_WS_URL=wss://api.quizchef.example.com/ws/websocket`.
+
+## Serving Under a Path
+
+QuizChef can share a domain with another site by living under a path such as `/quiz`. A proxy in front must remove the prefix, because both services keep serving from their own root:
+
+| Public path | Service | Path it receives |
+| --- | --- | --- |
+| `/quiz/api/*` | Backend | `/api/*` |
+| `/quiz/ws/*` | Backend, with WebSocket upgrade | `/ws/*` |
+| `/quiz`, `/quiz/*` | Frontend | `/`, `/*` |
+
+Frontend build variables:
+
+- `VITE_BASE_PATH=/quiz` sets asset URLs, routes, and join links.
+- `VITE_API_BASE_URL=/quiz` sets the REST and realtime URLs.
+- Leave `VITE_WS_URL` unset.
+
+`CORS_ALLOWED_ORIGINS` on the backend must include the public origin even though the browser sees one origin. The proxy changes the host, so the backend treats these requests as cross-origin and answers 403 without it.
+
+With all three variables unset, the build is served from the root as before.
 
 ## HTTPS
 

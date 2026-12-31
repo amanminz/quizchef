@@ -6,8 +6,11 @@
 # ---------- Build stage ----------
 FROM node:20-alpine AS build
 WORKDIR /workspace
+# Public path the app is served under, e.g. /quiz. Empty means the root.
+ARG VITE_BASE_PATH=
 ARG VITE_API_BASE_URL=
 ARG VITE_WS_URL=
+ENV VITE_BASE_PATH=${VITE_BASE_PATH}
 ENV VITE_API_BASE_URL=${VITE_API_BASE_URL}
 ENV VITE_WS_URL=${VITE_WS_URL}
 

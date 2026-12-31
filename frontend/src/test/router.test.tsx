@@ -1,5 +1,5 @@
 import { screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { currentPath, renderApp } from "@/test/testUtils";
 
 describe("routing", () => {
@@ -49,5 +49,39 @@ describe("routing", () => {
     renderApp(route);
     expect(await screen.findByRole("heading", { name: /sign in/i })).toBeInTheDocument();
     expect(currentPath()).toBe("/login");
+  });
+});
+
+describe("base path", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.resetModules();
+    window.history.replaceState(null, "", "/");
+  });
+
+  // The real browser router, not the memory router above: the basename is
+  // applied where the module creates it.
+  async function routerFor(baseUrl: string, path: string) {
+    vi.resetModules();
+    vi.stubEnv("BASE_URL", baseUrl);
+    window.history.replaceState(null, "", path);
+    return (await import("@/app/Router")).router;
+  }
+
+  it("serves routes from the root by default", async () => {
+    const router = await routerFor("/", "/play/042317");
+    expect(router.state.matches.at(-1)?.params).toEqual({ pin: "042317" });
+    expect(router.basename).toBe("/");
+  });
+
+  it("serves the same routes under a path, including a refreshed deep link", async () => {
+    const router = await routerFor("/quiz/", "/quiz/play/042317");
+    expect(router.state.matches.at(-1)?.params).toEqual({ pin: "042317" });
+    expect(router.basename).toBe("/quiz");
+  });
+
+  it("matches the landing page without a trailing slash", async () => {
+    const router = await routerFor("/quiz/", "/quiz");
+    expect(router.state.matches.at(-1)?.route.path).toBe("/");
   });
 });

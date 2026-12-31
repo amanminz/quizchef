@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Button } from "@/components/common/Button";
 import { Card, CardContent } from "@/components/common/Card";
 import { cn } from "@/utils/cn";
+import { env } from "@/utils/env";
 
 export interface JoinCodeCardProps {
   sessionPin: string | undefined;
@@ -40,8 +41,8 @@ export function JoinCodeCard({ sessionPin, quizTitle, presentation = false }: Jo
     if (!sessionPin) {
       return;
     }
-    // The configured production frontend URL is this app's own origin.
-    const joinUrl = `${window.location.origin}/play/${sessionPin}`;
+    // This app's own origin, plus the path it is served under (if any).
+    const joinUrl = `${window.location.origin}${env.basePath}/play/${sessionPin}`;
     const message = [
       quizTitle ? `Join ${quizTitle}` : "Join the quiz",
       `Code: ${sessionPin}`,
