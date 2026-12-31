@@ -15,11 +15,17 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
  * @param accessTokenTtl lifetime of issued access tokens
  * @param audience       optional {@code aud} claim; when configured it is set
  *                       on issued tokens and asserted on validation
+ * @param clockSkew      tolerance applied to {@code exp} on validation, so two
+ *                       hosts whose clocks disagree by a moment agree about a
+ *                       token; absent means none, and it is capped so it can
+ *                       never serve as a longer token lifetime
  */
 @ConfigurationProperties(prefix = "quizchef.security.jwt")
-public record JwtProperties(String issuer, String secret, Duration accessTokenTtl, String audience) {
+public record JwtProperties(String issuer, String secret, Duration accessTokenTtl, String audience,
+                            Duration clockSkew) {
 
     private static final int MINIMUM_SECRET_BYTES = 32;
+    private static final Duration MAXIMUM_CLOCK_SKEW = Duration.ofMinutes(1);
 
     public JwtProperties {
         if (issuer == null || issuer.isBlank()) {
@@ -34,6 +40,13 @@ public record JwtProperties(String issuer, String secret, Duration accessTokenTt
         }
         if (accessTokenTtl == null || accessTokenTtl.isNegative() || accessTokenTtl.isZero()) {
             throw new IllegalArgumentException("quizchef.security.jwt.access-token-ttl must be positive");
+        }
+        if (clockSkew == null) {
+            clockSkew = Duration.ZERO;
+        }
+        if (clockSkew.isNegative() || clockSkew.compareTo(MAXIMUM_CLOCK_SKEW) > 0) {
+            throw new IllegalArgumentException(
+                    "quizchef.security.jwt.clock-skew must be between zero and %s".formatted(MAXIMUM_CLOCK_SKEW));
         }
     }
 

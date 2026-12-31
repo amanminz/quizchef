@@ -11,11 +11,18 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.quizchef.identity.domain.CurrentUser;
 import io.quizchef.identity.domain.CurrentUserProvider;
 import io.quizchef.identity.domain.Identity;
+import io.quizchef.identity.domain.IdentityType;
+import io.quizchef.identity.domain.Role;
 import io.quizchef.identity.domain.event.IdentityAuthenticatedEvent;
+import io.quizchef.identity.infrastructure.jwt.JwtProperties;
+import io.quizchef.identity.infrastructure.jwt.JwtTokenGenerator;
 import io.quizchef.identity.infrastructure.persistence.IdentityRepository;
 import io.quizchef.identity.infrastructure.persistence.IdentitySessionRepository;
 import io.quizchef.identity.infrastructure.persistence.UserProfileRepository;
+import java.time.Clock;
+import java.time.Duration;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import org.junit.jupiter.api.BeforeEach;
@@ -104,6 +111,9 @@ class AuthenticationIntegrationTest {
     private IdentitySessionRepository identitySessionRepository;
 
     @Autowired
+    private JwtProperties jwtProperties;
+
+    @Autowired
     private ProbeAndEventCapture capture;
 
     @BeforeEach
@@ -182,8 +192,8 @@ class AuthenticationIntegrationTest {
         JsonNode disabledIdentity = parse(failLogin(loginJson(email)));
 
         for (JsonNode failure : List.of(wrongPassword, unknownEmail, disabledIdentity)) {
-            assertThat(failure.get("code").asText()).isEqualTo("identity.credentials.invalid");
-            assertThat(failure.get("message").asText()).isEqualTo("Invalid email or password");
+            assertThat(failure.get("code").asText()).isEqualTo("AUTH_INVALID_CREDENTIALS");
+            assertThat(failure.get("message").asText()).isEqualTo("Invalid email or password.");
         }
     }
 
@@ -197,6 +207,79 @@ class AuthenticationIntegrationTest {
                         .header(HttpHeaders.AUTHORIZATION, "Bearer not-a-jwt"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("identity.token.invalid"));
+    }
+
+    @Test
+    void shouldReportAnExpiredTokenOnAProtectedEndpoint() throws Exception {
+        mockMvc.perform(get("/api/v1/test/me")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + expiredToken(registerUser())))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("AUTH_TOKEN_EXPIRED"))
+                .andExpect(jsonPath("$.message").value("Your session has expired. Please sign in again."));
+    }
+
+    @Test
+    void shouldLoginDespiteAnExpiredTokenAndIssueAWorkingReplacement() throws Exception {
+        String email = registerUser();
+
+        String body = mockMvc.perform(post("/api/v1/auth/login")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + expiredToken(email))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(loginJson(email)))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        mockMvc.perform(get("/api/v1/test/me")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + parse(body).get("token").asText()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.authenticated").value(true));
+    }
+
+    @Test
+    void shouldReportWrongCredentialsNotTheStaleTokenSentWithThem() throws Exception {
+        String email = registerUser();
+        String revoked = login(email);
+        login(email);
+
+        for (String stale : List.of(expiredToken(email), revoked, "not-a-jwt")) {
+            mockMvc.perform(post("/api/v1/auth/login")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + stale)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(loginJson(email, "WrongPassword@123")))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(jsonPath("$.code").value("AUTH_INVALID_CREDENTIALS"));
+        }
+    }
+
+    @Test
+    void shouldServePublicEndpointsAnonymouslyDespiteAnExpiredToken() throws Exception {
+        String expired = "Bearer " + expiredToken(registerUser());
+
+        // Reaching the application's own answer proves the filter let it by.
+        mockMvc.perform(get("/api/v1/sessions/" + UUID.randomUUID())
+                        .header(HttpHeaders.AUTHORIZATION, expired))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(post("/api/v1/sessions/000000/join")
+                        .header(HttpHeaders.AUTHORIZATION, expired)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"displayName\": \"Guest\", \"preferredLanguage\": \"en\"}"))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(post("/api/v1/auth/register")
+                        .header(HttpHeaders.AUTHORIZATION, expired)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(status().isBadRequest());
+    }
+
+    /** A genuine token for a live session of this user, issued long enough ago to have expired. */
+    private String expiredToken(String email) throws Exception {
+        login(email);
+        UUID identityId = userProfileRepository.findByEmail(email).orElseThrow().getIdentityId();
+        UUID sessionId = identitySessionRepository.findByIdentityIdAndRevokedFalse(identityId)
+                .getFirst().getId();
+        Clock issuedLongAgo = Clock.offset(Clock.systemUTC(), Duration.ofHours(-2));
+        return new JwtTokenGenerator(jwtProperties, issuedLongAgo)
+                .generate(identityId, sessionId, IdentityType.REGISTERED, Set.of(Role.USER)).token();
     }
 
     private String registerUser() throws Exception {

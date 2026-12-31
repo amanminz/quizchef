@@ -70,6 +70,9 @@ quizchef:
       secret: ${JWT_SECRET}
       access-token-ttl: ${JWT_ACCESS_TOKEN_TTL:PT15M}
       audience: ${JWT_AUDIENCE:}
+      # Tolerance for clocks that disagree by a moment, not extra lifetime
+      # (capped at one minute by JwtProperties).
+      clock-skew: ${JWT_CLOCK_SKEW:PT30S}
     cors:
       allowed-origins: ${CORS_ALLOWED_ORIGINS}
     max-request-size-bytes: 262144

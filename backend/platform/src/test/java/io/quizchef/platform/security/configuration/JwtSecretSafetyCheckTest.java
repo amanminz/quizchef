@@ -13,7 +13,7 @@ class JwtSecretSafetyCheckTest {
     private final SecurityEventLogger securityEventLogger = new SecurityEventLogger();
 
     private JwtProperties propertiesWith(String secret) {
-        return new JwtProperties("quizchef", secret, Duration.ofMinutes(15), null);
+        return new JwtProperties("quizchef", secret, Duration.ofMinutes(15), null, null);
     }
 
     @Test

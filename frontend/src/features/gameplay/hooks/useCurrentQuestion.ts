@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { isApiClientError } from "@/api/apiError";
 import { sessionApi } from "@/api/sessionApi";
+import { publicQueryMeta } from "@/auth/publicQuery";
 import { gameplayKeys } from "@/features/gameplay/queryKeys";
 import type { SessionSummaryResponse } from "@/types/api";
 
@@ -21,6 +22,7 @@ export function useCurrentQuestion(
 
   return useQuery({
     queryKey: gameplayKeys.currentQuestion(sessionId ?? ""),
+    meta: publicQueryMeta,
     queryFn: () => sessionApi.currentQuestion(sessionId!),
     enabled: sessionId !== undefined && hasCurrentQuestion,
     retry: (failureCount, error) => {

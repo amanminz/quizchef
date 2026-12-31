@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { isApiClientError } from "@/api/apiError";
 import { sessionApi } from "@/api/sessionApi";
+import { publicQueryMeta } from "@/auth/publicQuery";
 import { gameplayKeys } from "@/features/gameplay/queryKeys";
 import type { GameplayPhase } from "@/features/gameplay/types";
 
@@ -42,6 +43,7 @@ export function useParticipantResult(
 ) {
   return useQuery({
     queryKey: gameplayKeys.personalResult(sessionId ?? "", participantId ?? ""),
+    meta: publicQueryMeta,
     queryFn: () => sessionApi.participantResult(sessionId!, participantId!),
     enabled:
       sessionId !== undefined &&

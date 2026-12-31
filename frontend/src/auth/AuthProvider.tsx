@@ -1,8 +1,9 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useMemo, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, type ReactNode } from "react";
 import { identityApi } from "@/api/identityApi";
 import { AuthContext } from "@/auth/AuthContext";
-import { useAuthStore } from "@/auth/authStore";
+import { followAuthAcrossTabs, useAuthStore } from "@/auth/authStore";
+import { isUserSpecific } from "@/auth/publicQuery";
 
 /**
  * Coordinates authentication: login stores the session-bound JWT (RFC-002),
@@ -22,14 +23,33 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signIn = useAuthStore((state) => state.signIn);
   const signOut = useAuthStore((state) => state.signOut);
 
+  useEffect(() => followAuthAcrossTabs(), []);
+
+  // Everything cached was fetched as somebody. Whenever that changes — login,
+  // logout, expiry, another tab — drop it here, once, rather than trusting
+  // each path to remember. Reset (not clear) for a new token, so a screen
+  // that stays mounted refetches as the new principal.
+  useEffect(
+    () =>
+      useAuthStore.subscribe((state, previous) => {
+        if (state.token === previous.token) {
+          return;
+        }
+        if (state.token === null) {
+          queryClient.removeQueries({ predicate: isUserSpecific });
+        } else {
+          void queryClient.resetQueries({ predicate: isUserSpecific });
+        }
+      }),
+    [queryClient]
+  );
+
   const login = useCallback(
     async (email: string, password: string) => {
       const response = await identityApi.login({ email, password });
       signIn(response.token ?? "");
-      // A new principal invalidates everything cached for the old one.
-      await queryClient.invalidateQueries();
     },
-    [signIn, queryClient]
+    [signIn]
   );
 
   const logout = useCallback(() => {

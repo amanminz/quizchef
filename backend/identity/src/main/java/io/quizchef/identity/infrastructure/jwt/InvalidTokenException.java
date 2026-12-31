@@ -5,8 +5,8 @@ import io.quizchef.common.exception.UnauthorizedException;
 /**
  * The presented token could not be verified.
  *
- * <p>Expiry gets its own error code so clients can distinguish "refresh your
- * token" from "this token was never valid".
+ * <p>Expiry gets its own error code so clients can distinguish "sign in
+ * again" from "this token was never valid".
  */
 public class InvalidTokenException extends UnauthorizedException {
 
@@ -19,7 +19,8 @@ public class InvalidTokenException extends UnauthorizedException {
     }
 
     public static InvalidTokenException expired() {
-        return new InvalidTokenException("identity.token.expired", "Token has expired");
+        return new InvalidTokenException(
+                "AUTH_TOKEN_EXPIRED", "Your session has expired. Please sign in again.");
     }
 
     public static InvalidTokenException sessionRevoked() {

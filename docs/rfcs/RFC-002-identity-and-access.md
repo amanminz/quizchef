@@ -100,7 +100,7 @@ The identity module depends only on `spring-security-crypto` (plus BouncyCastle,
 
 ## JWT infrastructure
 
-JJWT (`jjwt-api`/`impl`/`jackson`) issues and verifies HMAC-SHA256 tokens. Claims: `iss` (asserted on validation), `sub` = identityId, `iat`, `exp`, `identityType`, `roles`, and optionally `aud` — when `JWT_AUDIENCE` is configured it is stamped on issued tokens and asserted on validation; when absent, tokens carry no audience. Configuration comes from `quizchef.security.jwt.*`: the secret arrives via `JWT_SECRET` (minimum 256 bits, enforced at startup), the access-token lifetime via `JWT_ACCESS_TOKEN_TTL` (default 15 minutes). Expired and malformed tokens map to distinct error codes (`identity.token.expired` / `identity.token.invalid`) so clients know when to refresh. Time comes from the shared `Clock` bean, so expiry is testable. JJWT was chosen over Nimbus (`spring-security-oauth2-jose`) because the latter would pull Spring Security into the identity module.
+JJWT (`jjwt-api`/`impl`/`jackson`) issues and verifies HMAC-SHA256 tokens. Claims: `iss` (asserted on validation), `sub` = identityId, `iat`, `exp`, `identityType`, `roles`, and optionally `aud` — when `JWT_AUDIENCE` is configured it is stamped on issued tokens and asserted on validation; when absent, tokens carry no audience. Configuration comes from `quizchef.security.jwt.*`: the secret arrives via `JWT_SECRET` (minimum 256 bits, enforced at startup), the access-token lifetime via `JWT_ACCESS_TOKEN_TTL` (default 15 minutes). Expired and malformed tokens map to distinct error codes (`AUTH_TOKEN_EXPIRED` / `identity.token.invalid`) so clients know when to sign in again. `JWT_CLOCK_SKEW` (default 30 seconds, capped at one minute) is the tolerance applied to `exp`. Time comes from the shared `Clock` bean, so expiry is testable. JJWT was chosen over Nimbus (`spring-security-oauth2-jose`) because the latter would pull Spring Security into the identity module.
 
 ## Error model
 
@@ -208,11 +208,13 @@ One transaction: normalize email → load profile → verify Argon2 → load ide
 
 ## Indistinguishable failures
 
-Unknown email, wrong password, and disabled identity all produce the identical 401 (`identity.credentials.invalid`, "Invalid email or password"). The unknown-email path still pays a full Argon2 verification against a constant timing-mask hash so response timing does not reveal whether an address is registered. Logs use identityId where known and never contain emails, passwords, hashes, or tokens.
+Unknown email, wrong password, and disabled identity all produce the identical 401 (`AUTH_INVALID_CREDENTIALS`, "Invalid email or password."). The unknown-email path still pays a full Argon2 verification against a constant timing-mask hash so response timing does not reveal whether an address is registered. Logs use identityId where known and never contain emails, passwords, hashes, or tokens.
 
 ## Filter and error codes
 
-Requests without a bearer token pass through anonymously (public endpoints keep working); protected endpoints then answer 401 (`auth.unauthorized`) via the shared-format entry point. A presented but invalid token → 401 `identity.token.invalid`; expired → `identity.token.expired`; token of a revoked session → `identity.session.revoked` (distinct so clients can show "signed in elsewhere"). The filter is the only component that reads tokens; it publishes `IdentityPrincipal` into the security context, and business code keeps seeing only `CurrentUser`.
+Requests without a bearer token pass through anonymously (public endpoints keep working); protected endpoints then answer 401 (`auth.unauthorized`) via the shared-format entry point. A presented but invalid token → 401 `identity.token.invalid`; expired → `AUTH_TOKEN_EXPIRED`; token of a revoked session → `identity.session.revoked` (distinct so clients can show "signed in elsewhere"). The filter is the only component that reads tokens; it publishes `IdentityPrincipal` into the security context, and business code keeps seeing only `CurrentUser`.
+
+*Correction (expired-token login recovery):* a rejected token is only refused where authentication is required. The filter originally answered 401 itself, ahead of the public-endpoint rules, so a stale `Authorization` header blocked public endpoints too — including login, the one request that could replace the token. Now a rejected token authenticates nobody and the request continues anonymously; the entry point reports the specific code when a protected endpoint turns that request away.
 
 ## Interim authority rule *(superseded — Phase 3 PR #1)*
 
