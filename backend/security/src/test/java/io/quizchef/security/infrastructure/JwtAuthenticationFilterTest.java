@@ -27,6 +27,7 @@ import org.slf4j.MDC;
 import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.security.authentication.InsufficientAuthenticationException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 
@@ -49,7 +50,7 @@ class JwtAuthenticationFilterTest {
 
     @BeforeEach
     void createFilter() {
-        filter = new JwtAuthenticationFilter(tokenValidator, sessionQueryService, OBJECT_MAPPER);
+        filter = new JwtAuthenticationFilter(tokenValidator, sessionQueryService);
         request = new MockHttpServletRequest("GET", "/api/v1/anything");
         response = new MockHttpServletResponse();
         chain = new MockFilterChain();
@@ -117,16 +118,15 @@ class JwtAuthenticationFilterTest {
     }
 
     @Test
-    void shouldRejectInvalidTokenWith401() throws Exception {
+    void shouldContinueAnonymouslyWithInvalidTokenAndReportItWhenRefused() throws Exception {
         request.addHeader("Authorization", "Bearer broken-token");
         when(tokenValidator.validate("broken-token")).thenThrow(InvalidTokenException.malformed());
 
         try (LogCapture capture = new LogCapture(JwtAuthenticationFilter.class)) {
             filter.doFilter(request, response, chain);
 
-            assertThat(chain.getRequest()).as("chain must stop").isNull();
-            assertThat(response.getStatus()).isEqualTo(401);
-            assertThat(response.getContentAsString()).contains("identity.token.invalid");
+            assertThat(chain.getRequest()).as("chain must continue").isNotNull();
+            assertRefusedWith("identity.token.invalid");
             assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
             assertThat(capture.messages()).anySatisfy(message -> {
                 assertThat(message).contains("security.invalid_jwt");
@@ -136,7 +136,7 @@ class JwtAuthenticationFilterTest {
     }
 
     @Test
-    void shouldRejectTokenOfRevokedSessionWith401() throws Exception {
+    void shouldContinueAnonymouslyWithRevokedSessionAndReportItWhenRefused() throws Exception {
         UUID identityId = UUID.randomUUID();
         UUID sessionId = UUID.randomUUID();
         request.addHeader("Authorization", "Bearer stale-token");
@@ -149,11 +149,18 @@ class JwtAuthenticationFilterTest {
         try (LogCapture capture = new LogCapture(JwtAuthenticationFilter.class)) {
             filter.doFilter(request, response, chain);
 
-            assertThat(chain.getRequest()).isNull();
-            assertThat(response.getStatus()).isEqualTo(401);
-            assertThat(response.getContentAsString()).contains("identity.session.revoked");
+            assertThat(chain.getRequest()).isNotNull();
+            assertRefusedWith("identity.session.revoked");
             assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
             assertThat(capture.messages()).anyMatch(message -> message.contains("security.invalid_jwt"));
         }
+    }
+
+    /** What a protected endpoint answers once authorization turns this request away. */
+    private void assertRefusedWith(String expectedCode) throws Exception {
+        new ApiErrorAuthenticationEntryPoint(OBJECT_MAPPER).commence(
+                request, response, new InsufficientAuthenticationException("anonymous"));
+        assertThat(response.getStatus()).isEqualTo(401);
+        assertThat(response.getContentAsString()).contains(expectedCode);
     }
 }

@@ -10,6 +10,6 @@ import io.quizchef.common.exception.UnauthorizedException;
 public class InvalidCredentialsException extends UnauthorizedException {
 
     public InvalidCredentialsException() {
-        super("identity.credentials.invalid", "Invalid email or password");
+        super("AUTH_INVALID_CREDENTIALS", "Invalid email or password.");
     }
 }

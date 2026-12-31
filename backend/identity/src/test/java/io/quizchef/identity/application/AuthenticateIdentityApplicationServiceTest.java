@@ -183,7 +183,7 @@ class AuthenticateIdentityApplicationServiceTest {
         assertThatExceptionOfType(InvalidCredentialsException.class)
                 .isThrownBy(() -> service.authenticate(command()))
                 .satisfies(exception ->
-                        assertThat(exception.errorCode()).isEqualTo("identity.credentials.invalid"));
+                        assertThat(exception.errorCode()).isEqualTo("AUTH_INVALID_CREDENTIALS"));
 
         verify(identitySessionRepository, never()).save(any());
         verify(eventPublisher, never()).publish(any());

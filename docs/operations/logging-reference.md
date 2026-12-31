@@ -75,7 +75,7 @@ Operational signal — "why is this user getting blocked," "are we seeing join-c
 | `security.rate_limit_triggered` | WARN | `RateLimitingInterceptor` (`platform`) | `method`, `route`, `subject` (`identity:<id>` or `ip:<address>`) |
 | `security.oversized_request` | WARN | `MaxRequestSizeFilter` (`platform`) | `contentLength`, `maxAllowedBytes` |
 | `security.jwt_secret_validation_failed` | ERROR | `JwtSecretSafetyCheck` (`platform`, `prod` only) | — (fails startup) |
-| `security.invalid_jwt` | WARN | `JwtAuthenticationFilter` (`security`) | `reason` (the `ApiError` code — e.g. `identity.token.invalid`, `identity.session.revoked`) |
+| `security.invalid_jwt` | WARN | `JwtAuthenticationFilter` (`security`) | `reason` (the `ApiError` code — e.g. `AUTH_TOKEN_EXPIRED`, `identity.token.invalid`, `identity.session.revoked`); logged for a rejected token on any endpoint, public ones included, where the request then proceeds anonymously |
 | `security.invalid_stomp_destination` | WARN | `StompDestinationValidationInterceptor` (`websocket`) | `destination` |
 | `security.authorization_denied` | INFO | `IdentityEventLogger` (`platform`), listening to `IdentityAuthorizationDeniedEvent` published by `AuthorizationService` (`identity`) | `identityId`, `permission` |
 

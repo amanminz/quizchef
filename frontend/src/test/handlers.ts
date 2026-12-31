@@ -65,7 +65,7 @@ export const handlers = [
     if (body.email === testIdentity.email && body.password === testIdentity.password) {
       return HttpResponse.json(loginResponse);
     }
-    return HttpResponse.json(apiError("auth.unauthorized", "Invalid email or password"), {
+    return HttpResponse.json(apiError("AUTH_INVALID_CREDENTIALS", "Invalid email or password."), {
       status: 401
     });
   }),

@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { isApiClientError } from "@/api/apiError";
 import { sessionApi } from "@/api/sessionApi";
+import { publicQueryMeta } from "@/auth/publicQuery";
 import { gameplayKeys } from "@/features/gameplay/queryKeys";
 import type { GameplayPhase } from "@/features/gameplay/types";
 
@@ -23,6 +24,7 @@ export function useFinalPlacement(
 ) {
   return useQuery({
     queryKey: gameplayKeys.finalPlacement(sessionId ?? "", participantId ?? ""),
+    meta: publicQueryMeta,
     queryFn: () => sessionApi.finalPlacement(sessionId!, participantId!),
     enabled: sessionId !== undefined && participantId !== undefined && phase === "FINISHED",
     retry: (failureCount, error) => {

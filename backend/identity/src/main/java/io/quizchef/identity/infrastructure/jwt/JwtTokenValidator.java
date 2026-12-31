@@ -31,6 +31,7 @@ public class JwtTokenValidator {
                 .verifyWith(Keys.hmacShaKeyFor(properties.secret().getBytes(StandardCharsets.UTF_8)))
                 .requireIssuer(properties.issuer())
                 .clock(() -> Date.from(clock.instant()))
+                .clockSkewSeconds(properties.clockSkew().toSeconds())
                 .build();
         this.requiredAudience = properties.audience();
     }

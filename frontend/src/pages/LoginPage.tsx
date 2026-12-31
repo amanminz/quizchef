@@ -3,6 +3,7 @@ import { useForm } from "react-hook-form";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { z } from "zod";
 import { errorMessage } from "@/api/apiError";
+import { SESSION_EXPIRED_MESSAGE } from "@/api/axios";
 import { useAuth } from "@/auth/useAuth";
 import { useAuthStore } from "@/auth/authStore";
 import { Button } from "@/components/common/Button";
@@ -36,9 +37,11 @@ export function LoginPage() {
 
   const onSubmit = handleSubmit(async (values) => {
     setSubmitError(null);
+    // The notice explained why they are here; from now on only this attempt's
+    // outcome matters.
+    acknowledgeSessionExpired();
     try {
       await login(values.email, values.password);
-      acknowledgeSessionExpired();
       navigate(from, { replace: true });
     } catch (error) {
       setSubmitError(errorMessage(error));
@@ -57,7 +60,7 @@ export function LoginPage() {
               role="status"
               className="mb-4 rounded-md bg-muted px-3 py-2 text-sm text-muted-foreground"
             >
-              Your session has expired. Please sign in again.
+              {SESSION_EXPIRED_MESSAGE}
             </p>
           )}
           <form onSubmit={onSubmit} noValidate className="flex flex-col gap-4">

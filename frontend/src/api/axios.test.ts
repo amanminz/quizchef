@@ -2,6 +2,7 @@ import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
 import { isApiClientError } from "@/api/apiError";
 import { apiClient } from "@/api/axios";
+import { identityApi } from "@/api/identityApi";
 import { useAuthStore } from "@/auth/authStore";
 import { apiError } from "@/test/handlers";
 import { server } from "@/test/server";
@@ -59,27 +60,90 @@ describe("api client", () => {
     }
   });
 
-  it("expires the local session on a 401 outside the auth endpoints", async () => {
-    useAuthStore.setState({ token: "stale-token" });
-    server.use(
-      http.get("/api/v1/probe", () =>
-        HttpResponse.json(apiError("identity.token.expired", "Token expired"), { status: 401 })
-      )
-    );
+  it.each(["AUTH_TOKEN_EXPIRED", "identity.token.invalid", "identity.session.revoked"])(
+    "expires the local session when the backend rejects the token with %s",
+    async (code) => {
+      useAuthStore.setState({ token: "stale-token" });
+      server.use(
+        http.get("/api/v1/probe", () =>
+          HttpResponse.json(apiError(code, "raw backend text"), { status: 401 })
+        )
+      );
+
+      const failure = await apiClient.get("/api/v1/probe").catch((error: unknown) => error);
+
+      expect(useAuthStore.getState()).toMatchObject({ token: null, sessionExpired: true });
+      expect(isApiClientError(failure) && failure.message).toBe(
+        "Your previous session has expired. Please sign in again."
+      );
+    }
+  );
+
+  it.each([
+    ["validation failure", 400, "validation.failed"],
+    ["wrong credentials", 401, "AUTH_INVALID_CREDENTIALS"],
+    ["forbidden", 403, "auth.permission.denied"],
+    ["server error", 500, "internal.error"]
+  ])("keeps the session on an unrelated error: %s", async (_name, status, code) => {
+    useAuthStore.setState({ token: "good-token" });
+    server.use(http.get("/api/v1/probe", () => HttpResponse.json(apiError(code, "x"), { status })));
 
     await apiClient.get("/api/v1/probe").catch(() => undefined);
 
-    expect(useAuthStore.getState().token).toBeNull();
-    expect(useAuthStore.getState().sessionExpired).toBe(true);
+    expect(useAuthStore.getState()).toMatchObject({ token: "good-token", sessionExpired: false });
   });
 
-  it("does not treat a failed login attempt as an expired session", async () => {
-    const failure = await apiClient
-      .post("/api/v1/auth/login", { email: "host@example.com", password: "wrong" })
-      .catch((error: unknown) => error);
+  it("keeps the session on a network failure", async () => {
+    useAuthStore.setState({ token: "good-token" });
+    server.use(http.get("/api/v1/probe", () => HttpResponse.error()));
 
-    expect(isApiClientError(failure)).toBe(true);
-    expect(useAuthStore.getState().sessionExpired).toBe(false);
+    await apiClient.get("/api/v1/probe").catch(() => undefined);
+
+    expect(useAuthStore.getState().token).toBe("good-token");
+  });
+
+  it("does not let a delayed 401 for an old token end the session that replaced it", async () => {
+    useAuthStore.setState({ token: "old-token" });
+    let arrived = () => {};
+    let release = () => {};
+    const requestArrived = new Promise<void>((resolve) => (arrived = resolve));
+    const released = new Promise<void>((resolve) => (release = resolve));
+    server.use(
+      http.get("/api/v1/probe", async () => {
+        arrived();
+        await released;
+        return HttpResponse.json(apiError("AUTH_TOKEN_EXPIRED", "x"), { status: 401 });
+      })
+    );
+
+    const pending = apiClient.get("/api/v1/probe").catch(() => undefined);
+    await requestArrived;
+    useAuthStore.getState().signIn("new-token");
+    release();
+    await pending;
+
+    expect(useAuthStore.getState()).toMatchObject({ token: "new-token", sessionExpired: false });
+  });
+
+  it.each([
+    ["login", () => identityApi.login({ email: "a@example.com", password: "x" })],
+    [
+      "register",
+      () => identityApi.register({ email: "a@example.com", password: "x", displayName: "A" })
+    ]
+  ])("never attaches a stored token to %s", async (path, send) => {
+    useAuthStore.setState({ token: "expired-token" });
+    let seenAuthorization: string | null = "unset";
+    server.use(
+      http.post(`/api/v1/auth/${path}`, ({ request }) => {
+        seenAuthorization = request.headers.get("Authorization");
+        return HttpResponse.json({});
+      })
+    );
+
+    await send();
+
+    expect(seenAuthorization).toBeNull();
   });
 
   it("maps a 429 response's Retry-After header onto retryAfterSeconds", async () => {

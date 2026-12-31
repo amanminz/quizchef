@@ -11,14 +11,17 @@ import type {
 /** Identity endpoints (RFC-002). */
 export const identityApi = {
   async login(request: LoginRequest): Promise<LoginResponse> {
-    const { data } = await apiClient.post<LoginResponse>("/api/v1/auth/login", request);
+    const { data } = await apiClient.post<LoginResponse>("/api/v1/auth/login", request, {
+      skipAuth: true
+    });
     return data;
   },
 
   async register(request: RegisterIdentityRequest): Promise<RegisterIdentityResponse> {
     const { data } = await apiClient.post<RegisterIdentityResponse>(
       "/api/v1/auth/register",
-      request
+      request,
+      { skipAuth: true }
     );
     return data;
   },
