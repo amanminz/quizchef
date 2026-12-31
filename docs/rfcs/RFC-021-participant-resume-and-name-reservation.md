@@ -274,6 +274,10 @@ keeps it too and offers recovery. Nothing sends a player to a blank join form, b
 path costs them their score. The default for an unrecognized failure is "temporary", because
 the cost of being wrong is asymmetric.
 
+A signed-in player is the one case where neither fits. Their login is their credential, so once
+it ends every retry gets a `401`, and a recovery code cannot be issued for them. They are asked
+to sign in, and returned to the quiz afterwards. Guests are never asked: they have no account.
+
 **3. The rate-limit rule still named the endpoint this RFC renamed.** A rule keyed to a route
 nobody serves does not fail or warn — it stops applying. Participant resume silently fell back
 to the 60/minute default, on the one call every device in a venue makes after every network

@@ -2,6 +2,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
+import { useAuthStore } from "@/auth/authStore";
 import { motivationFor } from "@/features/gameplay/motivation";
 import { usePlayerSessionStore } from "@/features/gameplay/playerSessionStore";
 import { sessionTopic } from "@/realtime/SessionSubscriptions";
@@ -548,6 +549,109 @@ describe("PlaySessionPage", () => {
     expect(usePlayerSessionStore.getState().sessionIdByPin[PIN]).toBe(session.sessionId);
     expect(screen.queryByLabelText(/your name/i)).not.toBeInTheDocument();
     expect(attempts).toBeGreaterThan(1);
+  });
+
+  /**
+   * A signed-in player's record holds no resume token: their login is the
+   * credential. Answers resume the way the server does — by bearer token.
+   */
+  function serveSignedInPlayer() {
+    const question = currentQuestionResponse();
+    const session = sessionSummary({
+      sessionId: question.sessionId,
+      state: "IN_PROGRESS",
+      currentQuestionId: question.questionId,
+      currentPhase: "QUESTION_OPEN"
+    });
+    usePlayerSessionStore.getState().record(PIN, {
+      sessionId: session.sessionId!,
+      participantId: "participant-1",
+      displayName: "Aman",
+      preferredLanguage: "en"
+    });
+    serveGameplay(session, question);
+    const resumes: (string | null)[] = [];
+    server.use(
+      http.post(`/api/v1/sessions/${PIN}/participants/resume`, ({ request }) => {
+        const authorization = request.headers.get("Authorization");
+        resumes.push(authorization);
+        return authorization === "Bearer fresh-token"
+          ? HttpResponse.json(
+              sessionSnapshotResponse({
+                sessionId: session.sessionId,
+                participantId: "participant-1",
+                participantScore: 8420,
+                displayName: "Aman",
+                preferredLanguage: "en"
+              })
+            )
+          : HttpResponse.json(apiError("auth.unauthorized", "Authentication is required"), {
+              status: 401
+            });
+      })
+    );
+    return { session, question, resumes };
+  }
+
+  it("asks a signed-in player whose login expired to sign in, then returns them to their game", async () => {
+    const { session, question } = serveSignedInPlayer();
+    useAuthStore.getState().signIn("expired-token");
+    server.use(
+      http.post("/api/v1/auth/login", () => HttpResponse.json({ token: "fresh-token" }))
+    );
+    const user = userEvent.setup();
+
+    renderApp(`/play/${PIN}`);
+
+    // Retrying can never succeed without a login, so the screen must say
+    // what will — not "still reconnecting", and not a recovery code, which
+    // the server refuses to issue for a signed-in player.
+    await user.click(await screen.findByRole("link", { name: /^sign in$/i }));
+    expect(currentPath()).toBe("/login");
+    expect(usePlayerSessionStore.getState().sessionIdByPin[PIN]).toBe(session.sessionId);
+
+    await user.type(screen.getByLabelText(/email/i), "aman@example.com");
+    await user.type(screen.getByLabelText(/password/i), "correct-horse-battery");
+    await user.click(screen.getByRole("button", { name: /sign in/i }));
+
+    await waitFor(() => expect(currentPath()).toBe(`/play/${PIN}`));
+    expect(await screen.findByText(/welcome back, aman/i)).toBeInTheDocument();
+    expect(await screen.findByText(question.localizations![0].prompt!)).toBeInTheDocument();
+  });
+
+  it("stops retrying while it waits for a login, and resumes when another tab signs in", async () => {
+    const { question, resumes } = serveSignedInPlayer();
+
+    renderApp(`/play/${PIN}`);
+
+    expect(await screen.findByText(/sign in to get back/i)).toBeInTheDocument();
+    expect(screen.queryByText(/still reconnecting/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /recovery code/i })).not.toBeInTheDocument();
+    const attempts = resumes.length;
+    // Longer than the first back-off step (two seconds).
+    await new Promise((resolve) => setTimeout(resolve, 2_300));
+    expect(resumes).toHaveLength(attempts);
+
+    act(() => useAuthStore.getState().signIn("fresh-token"));
+
+    expect(await screen.findByText(question.localizations![0].prompt!)).toBeInTheDocument();
+  });
+
+  it("never asks a guest to sign in", async () => {
+    const { session } = serveSignedInPlayer();
+    usePlayerSessionStore.getState().record(PIN, {
+      sessionId: session.sessionId!,
+      participantId: "participant-1",
+      resumeToken: "guest-token-1",
+      displayName: "Aman",
+      preferredLanguage: "en"
+    });
+
+    renderApp(`/play/${PIN}`);
+
+    // They have no account to sign in to; a 401 here is about the request.
+    expect(await screen.findByText(/still reconnecting/i)).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /^sign in$/i })).not.toBeInTheDocument();
   });
 
   it("welcomes a returning player back with the score they still have", async () => {

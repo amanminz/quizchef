@@ -21,6 +21,7 @@ import { QuestionCard } from "@/features/gameplay/components/QuestionCard";
 import { QuestionPreviewNotice } from "@/features/gameplay/components/QuestionPreviewNotice";
 import { ParticipantRecoveryPanel } from "@/features/gameplay/components/ParticipantRecoveryPanel";
 import { QuestionRemovedNotice } from "@/features/gameplay/components/QuestionRemovedNotice";
+import { SignInToResumePanel } from "@/features/gameplay/components/SignInToResumePanel";
 import { RecoveryCodeForm } from "@/features/gameplay/components/RecoveryCodeForm";
 import { WelcomeBackBanner } from "@/features/gameplay/components/WelcomeBackBanner";
 import { QuestionSkeleton } from "@/features/gameplay/components/QuestionSkeleton";
@@ -76,6 +77,15 @@ export function PlaySessionPage() {
           redeemError={player.recoveryError}
           onStartOver={player.startOver}
         />
+      </PageContainer>
+    );
+  }
+
+  if (player.signInRequired) {
+    return (
+      <PageContainer className="max-w-md py-16">
+        <SectionHeader title="Welcome back" description="Let's get you back into the quiz." />
+        <SignInToResumePanel displayName={player.displayName} onStartOver={player.startOver} />
       </PageContainer>
     );
   }

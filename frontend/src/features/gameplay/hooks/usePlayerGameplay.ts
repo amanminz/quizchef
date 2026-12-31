@@ -1,6 +1,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { sessionApi } from "@/api/sessionApi";
+import { useAuthStore, useIsAuthenticated } from "@/auth/authStore";
 import { useAnswerSubmission } from "@/features/gameplay/hooks/useAnswerSubmission";
 import { useGameplay } from "@/features/gameplay/hooks/useGameplay";
 import { useJoinSession } from "@/features/gameplay/hooks/useJoinSession";
@@ -49,6 +50,10 @@ export function usePlayerGameplay(pin: string) {
   // never on a failure that might be the network. It is what turns the
   // screen into a recovery offer instead of a bare join form.
   const [credentialRejected, setCredentialRejected] = useState(false);
+  // Set when a signed-in player's login has ended. Retrying cannot help
+  // until they sign in, so the screen asks for that instead.
+  const [signInRequired, setSignInRequired] = useState(false);
+  const isAuthenticated = useIsAuthenticated();
   const retryAttempt = useRef(0);
   const retryTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [welcomeBack, setWelcomeBack] = useState<{ displayName: string; score: number } | null>(
@@ -62,6 +67,7 @@ export function usePlayerGameplay(pin: string) {
     onSuccess: (snapshot) => {
       retryAttempt.current = 0;
       setCredentialRejected(false);
+      setSignInRequired(false);
       // Only worth saying when there is something to reassure them about.
       // On a first join, or a refresh before anyone has scored, "welcome
       // back" is noise.
@@ -72,7 +78,7 @@ export function usePlayerGameplay(pin: string) {
       }
     },
     onError: (error) => {
-      const failure = classifyResumeFailure(error);
+      const failure = classifyResumeFailure(error, stored?.resumeToken === undefined);
       if (failure.kind === "credential-rejected") {
         // This credential will never work — but the player is NOT sent to a
         // blank join form, because typing their own name there is exactly
@@ -83,13 +89,24 @@ export function usePlayerGameplay(pin: string) {
         setCredentialRejected(true);
         return;
       }
+      // By now the client has dropped the login this request was sent with.
+      // If one is still stored it is newer (another tab signed in while this
+      // was in flight), and an ordinary retry will use it.
+      if (failure.kind === "sign-in-required" && useAuthStore.getState().token === null) {
+        clearTimeout(retryTimer.current);
+        setSignInRequired(true);
+        return;
+      }
       // Temporary: the request did not land, or the venue's shared address
       // hit a limit while the whole room reconnected at once. The
       // credential is untouched and we simply try again — losing a live
       // participation to a passing network blip is the failure this whole
       // path exists to prevent.
       retryAttempt.current += 1;
-      const delay = resumeRetryDelayMs(retryAttempt.current, failure.retryAfterSeconds);
+      const delay = resumeRetryDelayMs(
+        retryAttempt.current,
+        failure.kind === "temporary" ? failure.retryAfterSeconds : null
+      );
       clearTimeout(retryTimer.current);
       retryTimer.current = setTimeout(() => resumeMutation.mutate(), delay);
     }
@@ -112,6 +129,17 @@ export function usePlayerGameplay(pin: string) {
     // Re-run only when the identity of the stored record actually changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stored?.sessionId, stored?.participantId]);
+
+  // Signing in on this screen's own link remounts it; this covers the login
+  // arriving from another tab while the prompt is showing.
+  useEffect(() => {
+    if (signInRequired && isAuthenticated) {
+      setSignInRequired(false);
+      retryAttempt.current = 0;
+      resumeMutation.mutate();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [signInRequired, isAuthenticated]);
 
   const previousStatus = useRef(gameplay.connectionStatus);
   useEffect(() => {
@@ -182,6 +210,7 @@ export function usePlayerGameplay(pin: string) {
       clearStored(stored.sessionId);
     }
     setCredentialRejected(false);
+    setSignInRequired(false);
   }, [clearStored, stored?.sessionId]);
 
   const retryResume = useCallback(() => {
@@ -215,6 +244,8 @@ export function usePlayerGameplay(pin: string) {
      * turned a lost credential into "that name is already taken".
      */
     credentialRejected,
+    /** Their login has ended, and only signing in again can resume them. */
+    signInRequired,
     /** Set briefly after a resume that restored real points. */
     welcomeBack,
     startOver,

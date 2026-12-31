@@ -22,18 +22,29 @@ import { isApiClientError } from "@/api/apiError";
 export type ResumeFailure =
   /** The server does not recognize this credential. It will never work. */
   | { kind: "credential-rejected" }
+  /** A signed-in player whose login has ended. Works again once they sign in. */
+  | { kind: "sign-in-required" }
   /** Nothing is wrong with the credential; the request did not land. */
   | { kind: "temporary"; retryAfterSeconds: number | null };
 
-export function classifyResumeFailure(error: unknown): ResumeFailure {
+export function classifyResumeFailure(
+  error: unknown,
+  /** Whether the player resumes on their login, holding no resume token. */
+  resumesByLogin: boolean
+): ResumeFailure {
   if (!isApiClientError(error)) {
     return { kind: "temporary", retryAfterSeconds: null };
   }
-  // The one definitive answer: this session, right now, has no participant
+  // The one answer that settles it for good: this session, right now, has no participant
   // holding that credential. Every other status is about the request, not
   // about the player.
   if (error.code === "session.participant.not-found") {
     return { kind: "credential-rejected" };
+  }
+  // Only for a player whose login *is* the credential. A guest has no
+  // account, so for them a 401 is never a reason to ask for one.
+  if (error.status === 401 && resumesByLogin) {
+    return { kind: "sign-in-required" };
   }
   return { kind: "temporary", retryAfterSeconds: error.retryAfterSeconds };
 }

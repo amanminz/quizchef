@@ -3,6 +3,7 @@ package io.quizchef.app;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
+import io.quizchef.common.exception.UnauthorizedException;
 import io.quizchef.identity.domain.CurrentUser;
 import io.quizchef.identity.domain.Identity;
 import io.quizchef.identity.domain.IdentityReference;
@@ -180,6 +181,25 @@ class ParticipantResumeIntegrationTest {
         assertThat(stored).allSatisfy(value -> assertThat(value).hasSize(64));
         // And the real token still works against those hashes.
         assertThat(resume(pin, issued).participantId()).isEqualTo(joined.participantId());
+    }
+
+    @Test
+    void aSignedInPlayerWhoseLoginEndedIsToldToSignInAndThenResumes() {
+        CurrentUser player = hostUser(identityRepository.save(Identity.registered()));
+        ParticipantSessionView joined = transactionTemplate.execute(status ->
+                joinSessionApplicationService.join(player, new JoinSessionCommand(pin, "Aman", "en")));
+        awardPoints(joined.participantId(), 940);
+
+        // An expired login arrives as an anonymous request with no resume
+        // token. The client tells this apart from "no such participant" to
+        // decide between asking for a login and offering a recovery code.
+        assertThatExceptionOfType(UnauthorizedException.class).isThrownBy(() -> resume(pin, null));
+
+        SessionSnapshotView resumed = transactionTemplate.execute(status ->
+                resumeParticipantApplicationService.resume(
+                        player, new ResumeParticipantCommand(pin, null)));
+        assertThat(resumed.participantId()).isEqualTo(joined.participantId());
+        assertThat(resumed.participantScore()).isEqualTo(940);
     }
 
     @Test
