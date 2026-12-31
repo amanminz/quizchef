@@ -25,6 +25,7 @@ import { SessionDetailsPage } from "@/pages/SessionDetailsPage";
 import { SessionLivePage } from "@/pages/SessionLivePage";
 import { SessionLobbyPage } from "@/pages/SessionLobbyPage";
 import { SessionsPage } from "@/pages/SessionsPage";
+import { env } from "@/utils/env";
 
 /**
  * The route table. Public routes render in PublicLayout; everything under
@@ -73,4 +74,5 @@ export const routes: RouteObject[] = [
   }
 ];
 
-export const router = createBrowserRouter(routes);
+/** Routes stay written from "/"; the basename puts them under the deployed path. */
+export const router = createBrowserRouter(routes, { basename: env.basePath || "/" });

@@ -5,6 +5,18 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
+describe("env.basePath", () => {
+  it("is empty at the root, so existing URLs are unchanged", () => {
+    expect(env.basePath).toBe("");
+  });
+
+  it("drops the trailing slash Vite adds", () => {
+    vi.stubEnv("BASE_URL", "/quiz/");
+
+    expect(env.basePath).toBe("/quiz");
+  });
+});
+
 describe("env.wsUrl", () => {
   it("uses an explicit VITE_WS_URL that already names the raw transport", () => {
     vi.stubEnv("VITE_WS_URL", "wss://realtime.example.com/ws/websocket");
@@ -55,6 +67,24 @@ describe("env.wsUrl", () => {
     vi.stubEnv("VITE_API_BASE_URL", "http://localhost:8080");
 
     expect(env.wsUrl()).toBe("ws://localhost:8080/ws/websocket");
+  });
+
+  it.each(["/quiz", "/quiz/"])("keeps the path when the API is served under %s", (base) => {
+    vi.stubEnv("VITE_API_BASE_URL", base);
+
+    expect(env.wsUrl()).toBe(`ws://${window.location.host}/quiz/ws/websocket`);
+  });
+
+  it("keeps the path of an absolute API URL", () => {
+    vi.stubEnv("VITE_API_BASE_URL", "https://www.example.com/quiz");
+
+    expect(env.wsUrl()).toBe("wss://www.example.com/quiz/ws/websocket");
+  });
+
+  it("accepts a VITE_WS_URL that is only a path", () => {
+    vi.stubEnv("VITE_WS_URL", "/quiz/ws");
+
+    expect(env.wsUrl()).toBe(`ws://${window.location.host}/quiz/ws/websocket`);
   });
 
   it("falls back to same-origin when nothing is configured", () => {

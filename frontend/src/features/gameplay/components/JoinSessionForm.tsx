@@ -33,7 +33,12 @@ export function JoinSessionForm({ fixedPin, onSubmit, isSubmitting, error }: Joi
   );
 
   const submit = handleSubmit(async (values) => {
-    await onSubmit(values);
+    try {
+      await onSubmit(values);
+    } catch {
+      // Already shown: the caller passes the failure back through `error`.
+      // Left to propagate it would only surface as an unhandled rejection.
+    }
   });
 
   return (

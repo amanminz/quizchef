@@ -5,7 +5,18 @@
  * stub them.
  */
 export const env = {
-  /** Base URL for REST calls; empty means same-origin. */
+  /**
+   * The path the app is served under, without a trailing slash: "" at the
+   * root, "/quiz" when built with VITE_BASE_PATH=/quiz.
+   */
+  get basePath(): string {
+    return import.meta.env.BASE_URL.replace(/\/+$/, "");
+  },
+
+  /**
+   * Base URL for REST calls; empty means same-origin. May be a bare path
+   * ("/quiz") when a proxy serves the API under a prefix of this origin.
+   */
   get apiBaseUrl(): string {
     return (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? "";
   },
@@ -26,6 +37,10 @@ export const env = {
    * on the backend, so in the split-domain production topology (RFC-008)
    * the static frontend host would 404 the handshake; same-origin only when
    * neither is configured (local dev behind the Vite proxy).
+   *
+   * Any path on VITE_API_BASE_URL is kept. Dropping it fails silently: with
+   * the API at `/quiz`, REST works while the socket dials `/ws/websocket`,
+   * which belongs to whatever else is served from that origin.
    */
   wsUrl(): string {
     const configured = import.meta.env.VITE_WS_URL as string | undefined;
@@ -33,9 +48,7 @@ export const env = {
       return toRawTransportUrl(configured);
     }
     if (this.apiBaseUrl) {
-      const api = new URL(this.apiBaseUrl, window.location.href);
-      const scheme = api.protocol === "https:" ? "wss" : "ws";
-      return `${scheme}://${api.host}/ws/websocket`;
+      return toRawTransportUrl(`${this.apiBaseUrl.replace(/\/+$/, "")}/ws`);
     }
     const scheme = window.location.protocol === "https:" ? "wss" : "ws";
     return `${scheme}://${window.location.host}/ws/websocket`;
@@ -45,10 +58,11 @@ export const env = {
 /**
  * Normalizes an operator-supplied realtime URL to the native transport the
  * client actually opens: ws/wss scheme (a browser WebSocket accepts nothing
- * else), targeting the SockJS raw-WebSocket transport.
+ * else), targeting the SockJS raw-WebSocket transport. A bare path resolves
+ * against the page, so it follows the page's host and scheme.
  */
 function toRawTransportUrl(configured: string): string {
-  const url = new URL(configured);
+  const url = new URL(configured, window.location.href);
   if (url.protocol === "https:") {
     url.protocol = "wss:";
   } else if (url.protocol === "http:") {
